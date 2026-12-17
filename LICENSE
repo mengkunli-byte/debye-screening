@@ -1,0 +1,16 @@
+Copyright (c) 2026 Mengkun Li
+
+This repository is distributed under two licenses.
+
+1. Lean formalization and replay code: Apache License 2.0
+   Applies to everything in anc/DebyeScreening-Lean/replay/
+   (the .lean and .lean.in sources, verify.py and the checksum list there).
+   Full text: LICENSES/Apache-2.0.txt
+   SPDX-License-Identifier: Apache-2.0
+
+2. Manuscript and documentation: Creative Commons Attribution 4.0 International
+   Applies to every other file: Debye.tex, Debye.pdf, README.md,
+   CITATION.cff and the documents in anc/DebyeScreening-Lean/
+   (Formal-scope.md, Rebuild.md, Build-order.txt, SHA256SUMS).
+   Full text: LICENSES/CC-BY-4.0.txt
+   SPDX-License-Identifier: CC-BY-4.0

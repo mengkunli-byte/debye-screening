@@ -1,9 +1,21 @@
 cff-version: 1.2.0
 message: "If you use this work, please cite it as below."
-title: "Debye screening in the plane: The massless sine-Gordon field and the two-component logarithmic gas below the collapse threshold"
+title: "Debye screening in the plane: manuscript and Lean 4 formal supplement"
+type: software
 authors:
   - family-names: Li
     given-names: Mengkun
     affiliation: University of Maribor
     email: mengkun.li@student.um.si
-type: article
+license:
+  - CC-BY-4.0
+  - Apache-2.0
+repository-code: "https://github.com/mengkunli-byte/debye-screening"
+preferred-citation:
+  type: article
+  title: "Debye screening in the plane: The massless sine-Gordon field and the two-component logarithmic gas below the collapse threshold"
+  authors:
+    - family-names: Li
+      given-names: Mengkun
+      affiliation: University of Maribor
+  year: 2026
