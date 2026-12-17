@@ -1,0 +1,503 @@
+import Mathlib.Analysis.Calculus.ContDiff.Basic
+import Mathlib.Analysis.Calculus.ContDiff.Comp
+import Mathlib.Analysis.Complex.Basic
+import Mathlib.MeasureTheory.Integral.Prod
+import Mathlib.MeasureTheory.Measure.Lebesgue.Basic
+import Mathlib.Topology.Algebra.Order.Field
+import Mathlib.Tactic.Linarith
+import Mathlib.MeasureTheory.Integral.CircleAverage
+import Mathlib.MeasureTheory.Measure.Tilted
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.MeasureTheory.Function.LpSeminorm.Basic
+import Mathlib.Tactic.Positivity
+import Mathlib.MeasureTheory.Constructions.Pi
+open MeasureTheory Filter Topology
+noncomputable section
+open scoped ContDiff
+namespace Debye
+
+abbrev Plane := ℝ × ℝ
+
+structure Square where
+  center : Plane
+  radius : ℝ
+  pos : 0 < radius
+
+namespace Square
+
+def inside (q : Square) : Set Plane := {x | ‖x - q.center‖ < q.radius}
+def closed (q : Square) : Set Plane := {x | ‖x - q.center‖ ≤ q.radius}
+def clearance (q : Square) : ℝ := q.radius - ‖q.center‖
+def exhaust : Filter Square := Filter.comap clearance atTop
+
+end Square
+
+abbrev Test := {f : Plane → ℝ // ContDiff ℝ ∞ f ∧ HasCompactSupport f}
+
+def neutral (f : Test) : Prop := (∫ x, f.1 x) = 0
+
+structure Weight where
+  toFun : Plane → ℂ
+  bdd : ∃ C : ℝ, ∀ x, ‖toFun x‖ ≤ C
+  meas : Measurable toFun
+  compact : HasCompactSupport toFun
+
+instance : CoeFun Weight (fun _ => Plane → ℂ) := ⟨Weight.toFun⟩
+
+def Weight.localTo (w : Weight) (q : Square) : Prop :=
+  ∀ x, x ∉ q.closed → w x = 0
+
+def Weight.unitBound (w : Weight) : Prop := ∀ x, ‖w x‖ ≤ 1
+
+def Test.localTo (f : Test) (q : Square) : Prop :=
+  ∀ x, x ∉ q.closed → f.1 x = 0
+
+inductive Wall | D | N | P deriving DecidableEq
+
+/-- A sample in cylinder coordinates. No pointwise random-field values are needed. -/
+abbrev Sample := (Test → ℝ) × (Weight → ℂ)
+
+abbrev Law := Measure Sample
+
+def signed (z : ℂ) (s : Bool) : ℂ := if s then z else star z
+
+def vertexProd {k : ℕ} (s : Fin k → Bool) (w : Fin k → Weight) (a : Sample) : ℂ :=
+  ∏ i, signed (a.2 (w i)) (s i)
+
+def ccov {Ω : Type*} [MeasurableSpace Ω] (μ : Measure Ω) (f g : Ω → ℂ) : ℂ :=
+  (∫ x, f x * g x ∂μ) - (∫ x, f x ∂μ) * (∫ x, g x ∂μ)
+
+end Debye
+
+end
+open MeasureTheory Filter Topology
+open scoped BigOperators Classical
+noncomputable section
+namespace Debye
+
+/-- The Euclidean distance is used for energy, separation, and logarithms.
+The different product norm in DBBase is used for axis-aligned boxes. -/
+def sep (x y : Plane) : ℝ :=
+  Real.sqrt ((x.1-y.1)^2 + (x.2-y.2)^2)
+
+def stiffness (d : ℝ) : ℝ := (4 * Real.pi * d)⁻¹
+
+def phase (t : ℝ) : ℂ := Complex.exp (Complex.I * t)
+
+def Square.core (q : Square) (r : ℝ) : Set Plane :=
+  {x | ‖x - q.center‖ + r < q.radius}
+
+def Square.window (q : Square) : Weight where
+  toFun := q.inside.indicator (fun _ => (1 : ℂ))
+  bdd := by
+    refine ⟨1, fun x => ?_⟩
+    by_cases h : x ∈ q.inside <;> simp [h]
+  meas := by
+    have h : MeasurableSet q.inside := (isOpen_lt (by fun_prop) continuous_const).measurableSet
+    exact measurable_const.indicator h
+  compact := by
+    have h : IsCompact q.closed := by
+      simpa [Square.closed,Metric.closedBall, dist_eq_norm] using isCompact_closedBall q.center q.radius
+    refine HasCompactSupport.of_support_subset_isCompact h ?_
+    intro x hx
+    by_contra hb
+    have hq : x ∉ q.inside := fun hi => hb (show ‖x - q.center‖ ≤ q.radius from le_of_lt (show ‖x - q.center‖ < q.radius from hi))
+    exact hx (Set.indicator_of_notMem hq _)
+
+/-- The linear probes at finite volume include circle averages; only circles
+strictly inside the box are observed. Invalid probes have the zero value. -/
+inductive Probe
+  | test : Test → Probe
+  | circle : Plane → ℝ → Probe
+
+def Probe.read (q : Square) (u : Plane → ℝ) : Probe → ℝ
+  | .test f => ∫ x in q.inside, f.1 x * u x
+  | .circle x ε =>
+    if 0 < ε ∧ x ∈ q.core ε then
+      Real.circleAverage (fun z : ℂ => u (z.re,z.im)) ⟨x.1,x.2⟩ ε
+    else 0
+
+/-- A closed form which makes no particular eigenbasis or additive constant choice.
+The convention N removes the constant mode. P uses the full-plane homogeneous
+energy for neutralized probes. D uses test functions compactly supported in Q. -/
+def energy (d : ℝ) (U : Set Plane) (u : Test) : ℝ :=
+  stiffness d * ∫ x in U,
+    (fderiv ℝ u.1 x (1,0))^2 + (fderiv ℝ u.1 x (0,1))^2
+
+def energyRegion (b : Wall) (q : Square) : Set Plane :=
+  if b = .P then Set.univ else q.inside
+
+def allowed (b : Wall) (q : Square) (u : Test) : Prop :=
+  b = .D → tsupport u.1 ⊆ q.inside
+
+def centerProbe (b : Wall) (q : Square) (u : Test) : Plane → ℝ :=
+  if b = .D then u.1 else fun x => u.1 x - (⨍ y in q.inside, u.1 y)
+
+def gaussianEnergySet (b : Wall) (q : Square) (d : ℝ) {n : ℕ}
+    (p : Fin n → Probe) (a : Fin n → ℝ) : Set ℝ :=
+  {v | ∃ u : Test, allowed b q u ∧
+    v = 2 * (∑ i, a i * (p i).read q (centerProbe b q u)) -
+      energy d (energyRegion b q) u}
+
+def angleFactor (b : Wall) (q : Square) {n : ℕ}
+    (p : Fin n → Probe) (a : Fin n → ℝ) : ℂ :=
+  if b = .D then 1 else
+    (2 * Real.pi : ℝ)⁻¹ • ∫ θ in (0:ℝ)..2*Real.pi,
+      phase (θ * (∑ i, a i * (p i).read q 1))
+
+variable {Ω : Type} [MeasurableSpace Ω]
+
+/-- The untilted experiment is completely prescribed by its finite-dimensional
+characteristic functions. The angle is a *single* independent uniform angle,
+not a family of independent per-site phases. An IsLUB, rather than an
+unconditional sSup, keeps boundedness part of the specification. -/
+def GaussianBox (b : Wall) (q : Square) (d : ℝ) (μ : Measure Ω)
+    (X : Ω → Probe → ℝ) : Prop :=
+  IsProbabilityMeasure μ ∧ Measurable X ∧
+  (∀ ε : ℝ, 0 < ε → Measurable (fun r : Ω × Plane => X r.1 (.circle r.2 ε))) ∧
+  ∀ (n : ℕ) (p : Fin n → Probe) (a : Fin n → ℝ),
+    ∃ v, IsLUB (gaussianEnergySet b q d p a) v ∧
+    (∫ ω, phase (∑ i, a i * X ω (p i)) ∂μ) =
+      (Real.exp (-v/2) : ℂ) * angleFactor b q p a
+
+def regularized (q : Square) (d ε : ℝ) (w : Weight) (x : Probe → ℝ) : ℂ :=
+  ε ^ (-d) • ∫ y in q.core ε, w y * phase (x (.circle y ε))
+
+def VertexLimit (q : Square) (d : ℝ) (μ : Measure Ω)
+    (X : Ω → Probe → ℝ) (V : Ω → Weight → ℂ) : Prop :=
+  Measurable V ∧ ∀ w,
+    MemLp (fun ω => V ω w) 2 μ ∧
+    (∀ ε, 0 < ε → MemLp (fun ω => regularized q d ε w (X ω)) 2 μ) ∧
+    Tendsto (fun ε : ℝ => ∫ ω, ‖regularized q d ε w (X ω) - V ω w‖ ^ 2 ∂μ)
+      (𝓝[>] (0 : ℝ)) (𝓝 0)
+
+def logTilt (q : Square) (z : ℝ) (V : Ω → Weight → ℂ) (ω : Ω) : ℝ :=
+  z * (V ω q.window).re
+
+def rawSample (X : Ω → Probe → ℝ) (V : Ω → Weight → ℂ) (ω : Ω) : Sample :=
+  (fun f => X ω (.test f), V ω)
+
+/-- Finite-volume mathematical model, not a convergence or mixing hypothesis. -/
+def FiniteLaw (d z : ℝ) (b : Wall) (q : Square) (ν : Law) (Z : ℝ) : Prop :=
+  ∃ (Ω : Type) (_ : MeasurableSpace Ω) (μ : Measure Ω)
+    (X : Ω → Probe → ℝ) (V : Ω → Weight → ℂ),
+    GaussianBox b q d μ X ∧ VertexLimit q d μ X V ∧
+    Integrable (fun ω => Real.exp (logTilt q z V ω)) μ ∧
+    Z = (∫ ω, Real.exp (logTilt q z V ω) ∂μ) ∧
+    ν = (μ.tilted (logTilt q z V)).map (rawSample X V)
+
+end Debye
+
+end
+-- SPECIFICATION SPLIT
+import Mathlib.Analysis.InnerProductSpace.Basic
+import Mathlib.Analysis.SpecialFunctions.Exp
+import Mathlib.Analysis.SpecificLimits.Basic
+import Mathlib.Analysis.Normed.Operator.Basic
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.Positivity
+
+noncomputable section
+namespace Debye.OS
+open Real
+section Hilbert
+variable {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℂ H]
+variable (U : ℝ → H →L[ℂ] H)
+
+/-- No positivity or norm bound is built into this semigroup assumption. -/
+structure SymmetricFlow : Prop where
+  at_zero : ∀ x, U 0 x = x
+  add : ∀ r s, 0 ≤ r → 0 ≤ s → ∀ x, U (r+s) x = U r (U s x)
+  symm : ∀ r, 0 ≤ r → ∀ x y, inner ℂ (U r x) y = inner ℂ x (U r y)
+
+end Hilbert
+end Debye.OS
+end
+-- SPECIFICATION SPLIT
+import Mathlib.Analysis.Calculus.ContDiff.Operations
+import Mathlib.MeasureTheory.Integral.Bochner.ContinuousLinearMap
+import Mathlib.Tactic.FunProp
+import Mathlib.Tactic.GCongr
+
+/-! Reflection form for the actual cylinder coordinates of Debye.Law.
+The measurable space of a screen is the cylinder sigma algebra. -/
+open MeasureTheory
+open scoped ContDiff ComplexConjugate
+noncomputable section
+namespace Debye.OS
+abbrev Screen := Test → ℝ
+abbrev Functional := Screen → ℂ
+
+def up (t : ℝ) (f : Test) : Test := by
+  let e : Plane ≃ₜ Plane :=
+    { toFun := fun x => (x.1, x.2 - t)
+      invFun := fun x => (x.1, x.2 + t)
+      left_inv := fun x => by simp
+      right_inv := fun x => by simp
+      continuous_toFun := by fun_prop
+      continuous_invFun := by fun_prop }
+  exact ⟨fun x => f.1 (x.1, x.2 - t), f.2.1.comp (f := fun x : Plane => (x.1, x.2 - t))
+    (by fun_prop), f.2.2.comp_homeomorph e⟩
+
+def flipTest (f : Test) : Test := by
+  let e : Plane ≃ₜ Plane :=
+    { toFun := fun x => (x.1, -x.2)
+      invFun := fun x => (x.1, -x.2)
+      left_inv := fun x => by simp
+      right_inv := fun x => by simp
+      continuous_toFun := by fun_prop
+      continuous_invFun := by fun_prop }
+  exact ⟨fun x => f.1 (x.1, -x.2), f.2.1.comp (f := fun x : Plane => (x.1, -x.2))
+    (by fun_prop), f.2.2.comp_homeomorph e⟩
+
+def shift (t : ℝ) (h : Screen) : Screen := fun f => h (up t f)
+def reflect (h : Screen) : Screen := fun f => h (flipTest f)
+
+def InFuture (f : Test) : Prop := ∃ δ : ℝ, 0 < δ ∧ ∀ x : Plane, x.2 ≤ δ → f.1 x = 0
+
+/-- Finite-dimensional bounded continuous observables strictly in positive time. -/
+def Cylinder (F : Functional) : Prop :=
+  ∃ (I : Type) (_ : Finite I) (p : I → Test) (g : (I → ℝ) → ℂ),
+    (∀ i, InFuture (p i)) ∧ Continuous g ∧ (∃ C : ℝ, ∀ u, ‖g u‖ ≤ C) ∧
+      ∀ h, F h = g (fun i => h (p i))
+
+def bracket (μ : Law) (F G : Functional) : ℂ :=
+  ∫ a, conj (F (reflect a.1)) * G a.1 ∂μ
+
+def RP (μ : Law) : Prop := ∀ F, Cylinder F →
+  0 ≤ (bracket μ F F).re ∧ (bracket μ F F).im = 0
+
+end Debye.OS
+end
+-- SPECIFICATION SPLIT
+/-! # Specification of the OS completion
+Dense range and the bracket fix the completion up to a unique unitary.
+Time translations on the dense cylinder image are required explicitly.
+-/
+open MeasureTheory
+noncomputable section
+namespace Debye.OS
+
+def HilbertGap (μ : Law) (c : ℝ) : Prop :=
+  ∃ (H : Type) (_ : NormedAddCommGroup H) (_ : InnerProductSpace ℂ H)
+    (_ : CompleteSpace H) (image : Functional → H) (U : ℝ → H →L[ℂ] H),
+    Dense (image '' {F | Cylinder F}) ∧
+    (∀ F G, Cylinder F → Cylinder G → inner ℂ (image F) (image G) = bracket μ F G) ∧
+    (∀ F, Cylinder F → ∀ t, 0 ≤ t → U t (image F) = image (F ∘ shift t)) ∧
+    SymmetricFlow U ∧
+    (∀ x, ContinuousOn (fun t => U t x) (Set.Ici 0)) ∧
+    (∀ t, 0 ≤ t → ∀ x, ‖U t x‖ ≤ ‖x‖ ∧ 0 ≤ (inner ℂ x (U t x)).re) ∧
+    (let v := image (fun _ => 1)
+     inner ℂ v v = 1 ∧ (∀ t, 0 ≤ t → U t v = v) ∧
+     (∀ t, 0 ≤ t → ∀ x, inner ℂ v x = 0 → ‖U t x‖ ≤ Real.exp (-c*t) * ‖x‖) ∧
+     (∀ t, 0 < t → ∀ x, U t x = x → x = inner ℂ v x • v) ∧
+     (∀ t, 0 ≤ t → ∀ x, U t x = 0 → x = 0))
+
+end Debye.OS
+
+end
+-- SPECIFICATION SPLIT
+import Mathlib.MeasureTheory.Constructions.BorelSpace.Metrizable
+import Mathlib.MeasureTheory.Constructions.BorelSpace.Order
+import Mathlib.MeasureTheory.Integral.DominatedConvergence
+
+/-!
+# Extending bounded continuous cylinder estimates
+The index set may be uncountable. There is no regularity assumption on the
+marginal law, or assumption that the Borel and product σ-fields agree on
+an uncountable product. Work on the original sample space instead.
+-/
+open MeasureTheory Filter Topology
+open scoped Classical
+noncomputable section
+namespace Debye
+
+variable {Ω ι : Type} (X : ι → Ω → ℝ)
+
+/-- Locality for the full σ-field of a collection of probes. -/
+@[instance_reducible] def obsSpace : MeasurableSpace Ω :=
+  ⨆ i, MeasurableSpace.comap (X i) inferInstance
+
+end Debye
+end
+-- SPECIFICATION SPLIT
+import Mathlib.MeasureTheory.Constructions.Pi
+
+/-!
+# Fully quantified Debye screening targets
+
+These are *statements*, not proof certificates. They do not take convergence,
+a correlation inequality, existence of an infinite-volume Gibbs state, an
+identification with the plasma, or a decay rate as an assumption.
+Only the finite-volume definitions of DBProbe are used.
+-/
+
+open MeasureTheory Filter Topology
+open scoped Classical
+noncomputable section
+namespace Debye
+
+abbrev Family := Wall → Square → Law
+abbrev Partitions := Wall → Square → ℝ
+
+def RealField (f : Test) (a : Sample) : ℝ := a.1 f
+def Vertex (w : Weight) (s : Bool) (a : Sample) : ℂ := signed (a.2 w) s
+
+def boxLocal (q : Square) (i : {f : Test // Test.localTo f q}) : Sample → ℝ :=
+  RealField i.1
+
+/-- Bounded, measurable functions of the field on the square. -/
+def IsLocal (q : Square) (F : Sample → ℂ) : Prop :=
+  Measurable[obsSpace (boxLocal q)] F
+
+def Separated (q r : Square) (D : ℝ) : Prop :=
+  ∀ x ∈ q.closed, ∀ y ∈ r.closed, D ≤ sep x y
+
+def UnitPair (q r : Square) (D : ℝ) : Prop :=
+  q.radius = 1/2 ∧ r.radius = 1/2 ∧ 10 ≤ D ∧ Separated q r D
+
+/-- Joint convergence is tested on finite vectors, not on individual moments.
+The law on all coordinates is common to all three limits. -/
+def finiteView {n m : ℕ} (f : Fin n → Test) (w : Fin m → Weight) (a : Sample) :
+    (Fin n → ℝ) × (Fin m → ℂ) := (fun i => a.1 (f i), fun i => a.2 (w i))
+
+def Joint (b : Wall) (ν : Square → Law) (μ : Law) : Prop :=
+  ∀ (n m : ℕ) (f : Fin n → Test) (w : Fin m → Weight),
+    (b = .D ∨ ∀ i, neutral (f i)) →
+    ∀ (G : ((Fin n → ℝ) × (Fin m → ℂ)) → ℝ),
+      Continuous G → (∃ M, ∀ x, |G x| ≤ M) →
+      Tendsto (fun q => ∫ a, G (finiteView f w a) ∂ν q)
+        Square.exhaust (𝓝 (∫ a, G (finiteView f w a) ∂μ))
+
+def VertexMoments (ν : Square → Law) (μ : Law) : Prop :=
+  ∀ (k : ℕ) (s : Fin k → Bool) (w : Fin k → Weight),
+    Integrable (vertexProd s w) μ ∧
+    (∀ q, Integrable (vertexProd s w) (ν q)) ∧
+    Tendsto (fun q => ∫ a, vertexProd s w a ∂ν q)
+        Square.exhaust (𝓝 (∫ a, vertexProd s w a ∂μ))
+
+/-- The random distribution is linear in the almost sure, test-by-test sense. -/
+def RealLinear (μ : Law) : Prop :=
+  ∀ f g h : Test, ∀ t : ℝ, (∀ x, h.1 x = f.1 x + t*g.1 x) →
+    ∀ᵐ a ∂μ, a.1 h = a.1 f + t * a.1 g
+
+/-- Tests and images are stated independently, so that arbitrary Euclidean
+motions (including reflections) are covered without assuming a coordinate basis. -/
+def EuclideanLaw (μ : Law) : Prop :=
+  ∀ (T : Plane → Plane), Function.Surjective T →
+    (∀ x y, sep (T x) (T y) = sep x y) →
+    ∀ (I : Type) (_ : Finite I) (f g : I → Test),
+      (∀ i x, (f i).1 (T x) = (g i).1 x) →
+      μ.map (fun a i => a.1 (f i)) = μ.map (fun a i => a.1 (g i))
+
+def Susceptible (μ : Law) : Prop :=
+  ∃ C : ℝ, 0 < C ∧ ∀ f : Test, MemLp (RealField f) 2 μ ∧
+    (∫ a, a.1 f ∂μ) = 0 ∧ (∫ a, (a.1 f)^2 ∂μ) ≤ C * ∫ x, (f.1 x)^2
+
+def ObservableDecay (μ : Law) (c : ℝ) : Prop :=
+  ∃ C : ℝ, 0 < C ∧ ∀ (q r : Square) (D : ℝ), UnitPair q r D →
+    ∀ (F G : Sample → ℂ) (A B : ℝ), 0 ≤ A → 0 ≤ B →
+      IsLocal q F → IsLocal r G → (∀ a, ‖F a‖ ≤ A) → (∀ a, ‖G a‖ ≤ B) →
+      ‖ccov μ F G‖ ≤ C * Real.exp (-c*D) * A * B
+
+def VertexDecay (μ : Law) (c : ℝ) : Prop :=
+  ∀ k : ℕ, ∃ C : ℝ, 0 < C ∧ ∀ (q r : Square) (D : ℝ), UnitPair q r D →
+    ∀ (i j : ℕ), i+j ≤ k →
+      ∀ (s : Fin i → Bool) (t : Fin j → Bool) (w : Fin i → Weight) (u : Fin j → Weight),
+        (∀ l, Weight.localTo (w l) q ∧ Weight.unitBound (w l)) →
+        (∀ l, Weight.localTo (u l) r ∧ Weight.unitBound (u l)) →
+        ‖ccov μ (vertexProd s w) (vertexProd t u)‖ ≤ C * Real.exp (-c*D)
+
+/-- One fixed mark in each window. The off-diagonal statement is a density
+identity, not a claim that an unsmeared random vertex exists. -/
+def PairDensity (μ : Law) (c : ℝ) : Prop :=
+  ∃ C : ℝ, 0 < C ∧ ∀ s t : Bool, ∃ ρ : Plane × Plane → ℂ,
+    ∀ (q r : Square) (D : ℝ), UnitPair q r D →
+      IntegrableOn ρ (q.closed ×ˢ r.closed) ∧
+      (∀ᵐ xy ∂volume.restrict (q.closed ×ˢ r.closed), ‖ρ xy‖ ≤ C * Real.exp (-c*D)) ∧
+      ∀ w u : Weight, Weight.localTo w q → Weight.localTo u r →
+        ccov μ (Vertex w s) (Vertex u t) =
+          ∫ xy in q.closed ×ˢ r.closed, signed (w xy.1) s * signed (u xy.2) t * ρ xy
+
+namespace Plasma
+
+abbrev Marks (k : ℕ) := Fin k × Bool
+abbrev Positions (k : ℕ) := Marks k → Plane
+
+def config (q : Square) (k : ℕ) : Set (Positions k) :=
+  {x | ∀ i, x i ∈ q.inside}
+
+/-- Ordered pairs with exponent d instead of unordered pairs with exponent 2d. -/
+def density (d : ℝ) (k : ℕ) (x : Positions k) : ℝ :=
+  ∏ i, ∏ j, if i = j then 1 else sep (x i) (x j) ^ (if i.2 = j.2 then d else -d)
+
+def term (d z : ℝ) (q : Square) (k : ℕ) : ℝ :=
+  (z/2)^(2*k) / (k.factorial : ℝ)^2 * ∫ x in config q k, density d k x
+
+def Normalizer (d z : ℝ) (q : Square) (Z : ℝ) : Prop :=
+  (∀ k, IntegrableOn (density d k) (config q k)) ∧ HasSum (term d z q) Z
+
+def marked {k : ℕ} (s : Bool) (w : Weight) (x : Positions k) : ℂ :=
+  ∑ i : Fin k, signed (w (x (i,s))) s
+
+/-- Topologically separated supports avoid the diagonal, so the same formula
+for two marks is factorial even when the two signs agree. -/
+def insertion (d z : ℝ) (q : Square) (ν : Law) (Z : ℝ) : Prop :=
+  ∀ (s t : Bool) (w u : Weight), Disjoint (Function.support w) (Function.support u) →
+    (∀ k, IntegrableOn (fun x => marked s w x * marked t u x * density d k x)
+        (config q k)) ∧
+    (∀ k, IntegrableOn (fun x => marked s w x * density d k x)
+        (config q k)) ∧
+    HasSum (fun k => (((z/2)^(2*k) / (k.factorial : ℝ)^2 : ℝ) : ℂ) *
+      ∫ x in config q k, marked s w x * marked t u x * density d k x)
+        (Z * (z/2 : ℂ)^2 * ∫ a, Vertex w s a * Vertex u t a ∂ν) ∧
+    HasSum (fun k => (((z/2)^(2*k) / (k.factorial : ℝ)^2 : ℝ) : ℂ) *
+      ∫ x in config q k, marked s w x * density d k x)
+        (Z * (z/2 : ℂ) * ∫ a, Vertex w s a ∂ν)
+
+end Plasma
+
+def finiteFamily (d z : ℝ) (ν : Family) (Z : Partitions) : Prop :=
+  ∀ b q, FiniteLaw d z b q (ν b q) (Z b q)
+
+def identification (d z : ℝ) (ν : Family) (Z : Partitions) : Prop :=
+  ∀ q, Plasma.Normalizer d z q (Z .P q) ∧ Plasma.insertion d z q (ν .P q) (Z .P q)
+
+def DiagonalGap (μ : Law) (c : ℝ) : Prop :=
+  ∀ (F : OS.Functional), OS.Cylinder F → (∫ a, F a.1 ∂μ) = 0 →
+    ∀ t : ℝ, 0 ≤ t →
+      ‖OS.bracket μ F (F ∘ OS.shift t)‖ ≤ ‖OS.bracket μ F F‖ * Real.exp (-c*t)
+
+structure Bulk (μ : Law) (c : ℝ) : Prop where
+  probability : IsProbabilityMeasure μ
+  linear : RealLinear μ
+  covariance : Susceptible μ
+  euclidean : EuclideanLaw μ
+  reflection : OS.RP μ
+  observables : ObservableDecay μ c
+  products : VertexDecay μ c
+  density : PairDensity μ c
+  gap : DiagonalGap μ c
+  realization : OS.HilbertGap μ c
+
+def rate (d z c₀ : ℝ) : ℝ := c₀ * z ^ ((2-d)⁻¹)
+
+end Debye
+end
+-- SPECIFICATION SPLIT
+set_option autoImplicit false
+open MeasureTheory Debye
+noncomputable section
+namespace AuditDebye
+
+axiom screening :
+  ∀ d : ℝ, 0 < d → d < 1 → ∃ c₀ : ℝ, 0 < c₀ ∧
+    ∀ z : ℝ, 0 < z →
+      (∃ (ν : Family) (Z : Partitions), finiteFamily d z ν Z) ∧
+      ∃ μ : Law, Bulk μ (rate d z c₀) ∧
+        ∀ (ν : Family) (Z : Partitions), finiteFamily d z ν Z →
+          identification d z ν Z ∧ ∀ b, Joint b (ν b) μ ∧ VertexMoments (ν b) μ
+
+end AuditDebye

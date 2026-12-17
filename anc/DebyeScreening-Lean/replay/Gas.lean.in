@@ -1,0 +1,59 @@
+open MeasureTheory Filter Topology Finset
+noncomputable section
+namespace Debye.Plasma
+
+def weight (z : ℝ) (k : ℕ) : ℂ := (((z/2)^(2*k)/(k.factorial:ℝ)^2 : ℝ) : ℂ)
+
+def partition (d z : ℝ) (Q : Square) := ∑' k,term d z Q k
+
+def statistic (s : Bool) (w : Weight) {k : ℕ} (x : Positions k) : ℂ :=
+  ∑ i : Fin k, w (x (i,s))
+
+def singleMean (d z : ℝ) (Q : Square) (s : Bool) (w : Weight) : ℂ :=
+  (∑' k, weight z k * ∫ x in config Q k, statistic s w x * density d k x) /
+    (partition d z Q : ℂ)
+
+def doubleMean (d z : ℝ) (Q : Square) (s t : Bool) (w u : Weight) : ℂ :=
+  (∑' k, weight z k * ∫ x in config Q k, statistic s w x * statistic t u x * density d k x) /
+    (partition d z Q : ℂ)
+
+/-- On disjoint supports, the double mark has no diagonal part even
+when both signs coincide. -/
+def connected (d z : ℝ) (Q : Square) (s t : Bool) (w u : Weight) : ℂ :=
+  doubleMean d z Q s t w u - singleMean d z Q s w * singleMean d z Q t u
+
+def Expansions (d z : ℝ) : Prop :=
+  ∀ Q, 0 < partition d z Q ∧ Normalizer d z Q (partition d z Q) ∧
+    ∀ (s t : Bool) (w u : Weight), Disjoint (Function.support w) (Function.support u) →
+    (∀ k, IntegrableOn (fun x => statistic s w x * density d k x) (config Q k)) ∧
+    (∀ k, IntegrableOn (fun x => statistic s w x * statistic t u x * density d k x)
+        (config Q k)) ∧
+    Summable (fun k => weight z k * ∫ x in config Q k, statistic s w x * density d k x) ∧
+    Summable (fun k => weight z k *
+        ∫ x in config Q k, statistic s w x * statistic t u x * density d k x)
+
+def Represents (d z : ℝ) (s t : Bool) (ρ : Plane × Plane → ℂ) (q r : Square) :=
+  IntegrableOn ρ (q.closed ×ˢ r.closed) ∧
+    ∀ w u : Weight,w.localTo q → u.localTo r →
+      Tendsto (fun Q=>connected d z Q s t w u) Square.exhaust
+        (𝓝 (∫ xy in q.closed ×ˢ r.closed,w xy.1 * u xy.2 * ρ xy))
+
+def Cluster (d z c : ℝ) : Prop :=
+  ∃ C : ℝ,0<C ∧ ∀ s t : Bool, ∃ ρ : Plane × Plane → ℂ,
+    ∀ (q r : Square) (D : ℝ), UnitPair q r D →
+      Represents d z s t ρ q r ∧
+      ∀ᵐ xy ∂volume.restrict (q.closed ×ˢ r.closed),‖ρ xy‖ ≤ C*Real.exp (-c*D)
+
+end Debye.Plasma
+end
+
+set_option autoImplicit false
+open MeasureTheory Debye
+noncomputable section
+namespace AuditDebye
+
+axiom plasma_decay (d : ℝ) (hd : 0 < d) (hd1 : d < 1) :
+  ∃ c₀ : ℝ, 0 < c₀ ∧ ∀ z : ℝ, 0 < z →
+    Plasma.Expansions d z ∧ Plasma.Cluster d z (rate d z c₀)
+
+end AuditDebye

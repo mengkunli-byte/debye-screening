@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "Debye screening in the plane: The massless sine-Gordon field and the two-component logarithmic gas below the collapse threshold"
+authors:
+  - family-names: Li
+    given-names: Mengkun
+    affiliation: University of Maribor
+    email: mengkun.li@student.um.si
+type: article
