@@ -7,9 +7,8 @@ authors:
     given-names: Mengkun
     affiliation: University of Maribor
     email: mengkun.li@student.um.si
-license:
-  - CC-BY-4.0
-  - Apache-2.0
+license: CC-BY-4.0
+abstract: "Manuscript and Lean 4 formal supplement. The manuscript and documentation are licensed under CC BY 4.0; the Lean code in anc/DebyeScreening-Lean/replay/ is licensed under Apache-2.0 (see LICENSE)."
 repository-code: "https://github.com/mengkunli-byte/debye-screening"
 preferred-citation:
   type: article
